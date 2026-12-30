@@ -4,7 +4,7 @@ from collections import Counter
 from contextlib import closing
 
 from src.check_data import inspect_feeds
-from src.database import DATABASE, initialize
+from src.database import DATABASE, connect, initialize
 from src.generate_data import DATA
 from src.validation import Result
 
@@ -27,7 +27,7 @@ def quarantine_invalid(folder=DATA, path=DATABASE):
     rejected = [item for _, items in inspect_feeds(folder)
                 for item in items if item.reason is not None]
     initialize(path)
-    with closing(sqlite3.connect(path)) as db, db:
+    with closing(connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         return Counter(save_rejection(db, item) for item in rejected)
 

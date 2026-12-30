@@ -28,10 +28,6 @@ def store(db, item):
             columns = ", ".join(row)
             params = ", ".join("?" for _ in row)
             db.execute(f"INSERT INTO {table} ({columns}) VALUES ({params})", tuple(row.values()))
-            # Nothing with this ID had loaded before, so earlier rejections are now corrected.
-            db.execute("""INSERT OR IGNORE INTO quarantine_resolutions(quarantine_id)
-                          SELECT quarantine_id FROM quarantine WHERE source = ? AND record_id = ?""",
-                       (item.source, item.record_id))
             return "inserted"
         changed = [k for k in row if k != "raw_payload" and previous[k] != row[k]]
         if not changed:
@@ -49,6 +45,21 @@ def store(db, item):
     return save_rejection(db, item, reason)
 
 
+def load_feed(db, source, items):
+    outcomes = [store(db, item) for item in items]
+    # A clean copy corrects earlier format errors, unless the bad row is still in this file.
+    clean = {item.record_id for item, outcome in zip(items, outcomes)
+             if outcome not in ("quarantined", "already_quarantined")}
+    present = {item.raw_payload for item in items if item.reason}
+    conflict = f"{IDS[source]}: conflicting "
+    for number, record_id, raw, reason in db.execute(
+            "SELECT quarantine_id, record_id, raw_payload, reason FROM quarantine WHERE source = ?",
+            (source,)).fetchall():
+        if record_id in clean and raw not in present and not reason.startswith(conflict):
+            db.execute("INSERT OR IGNORE INTO quarantine_resolutions(quarantine_id) VALUES (?)", (number,))
+    return Counter(outcomes)
+
+
 def ingest(folder=DATA, path=DATABASE):
     feeds = list(inspect_feeds(folder))
     with closing(connect(path)) as db, db:
@@ -56,8 +67,7 @@ def ingest(folder=DATA, path=DATABASE):
         db.execute("BEGIN IMMEDIATE")
         # Tables and records commit together, so nobody sees a half-loaded database.
         ensure_schema(db)
-        return {source: Counter(store(db, item) for item in items)
-                for source, items in feeds}
+        return {source: load_feed(db, source, items) for source, items in feeds}
 
 
 def prepare(path=DATABASE):

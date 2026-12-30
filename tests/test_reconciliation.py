@@ -87,7 +87,8 @@ def test_real_batch(tmp_path):
               SELECT order_id, min(event_timestamp) AS delivered
               FROM tracking_events WHERE status='Delivered' GROUP BY order_id
             ), late AS (
-              SELECT o.*, unixepoch(coalesce(delivered, ?)) - unixepoch(promised_at) AS seconds
+              SELECT o.*, CAST(strftime('%s', coalesce(delivered, ?)) AS INTEGER)
+                     - CAST(strftime('%s', promised_at) AS INTEGER) AS seconds
               FROM orders o LEFT JOIN deliveries USING(order_id)
               WHERE order_status != 'Cancelled'
             ), bills AS (

@@ -9,11 +9,22 @@ VERSION = 2
 UPGRADE_MARK = "-- Version 2."
 
 
-def connect(path):
+def connect(path, *, read_only=False):
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not read_only:
+        path.parent.mkdir(parents=True, exist_ok=True)
     # Wait for another process that is creating or loading the same file.
-    return sqlite3.connect(path, timeout=30)
+    target = path.resolve().as_uri() + "?mode=ro" if read_only else path
+    db = sqlite3.connect(target, timeout=30, uri=read_only)
+    try:
+        # SQLite ignores changes to foreign_keys inside a transaction.
+        db.execute("PRAGMA foreign_keys = ON")
+        if db.execute("PRAGMA foreign_keys").fetchone() != (1,):
+            raise RuntimeError("SQLite foreign key enforcement unavailable")
+    except (sqlite3.Error, RuntimeError):
+        db.close()
+        raise
+    return db
 
 
 def run(db, script):

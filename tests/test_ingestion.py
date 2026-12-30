@@ -8,6 +8,7 @@ import pytest
 from src.database import initialize
 from src.generate_data import generate
 from src.ingestion import STAGE, ingest, prepare
+from src.reconciliation import load, summary
 from src.validation import validate
 
 
@@ -349,3 +350,79 @@ def test_prepare_does_not_reload_an_existing_database(tmp_path):
     initialize(path)
     prepare(path)
     assert not any(snapshot(path).values())
+
+
+def quarantine_state(path):
+    """Return every entry, its resolution time and the IDs still open."""
+    with closing(sqlite3.connect(path)) as db:
+        rows = db.execute("""SELECT q.*, resolved_at FROM quarantine q
+                             LEFT JOIN quarantine_resolutions USING(quarantine_id)
+                             ORDER BY quarantine_id""").fetchall()
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    return rows, [row[2] for row in rows if row[-1] is None]
+
+
+def test_good_file_closes_renamed_column_rejections(tmp_path):
+    generate(tmp_path)
+    path = tmp_path / "test.db"
+    ingest(tmp_path, path)
+    healthy, report = snapshot(path), load(path)
+    assert report["quarantined"] == 3 and summary(report)["total_cents"] == 84500
+    feed = tmp_path / "orders.csv"
+    good = feed.read_bytes()
+    feed.write_bytes(good.replace(b"promised_at", b"promise_date", 1))
+    assert ingest(tmp_path, path)["orders"] == {"quarantined": 180, "already_quarantined": 1}
+    broken, still_open = quarantine_state(path)
+    assert len(still_open) == 183 and load(path)["findings"] == report["findings"]
+
+    feed.write_bytes(good)
+    assert ingest(tmp_path, path)["orders"] == {"duplicate": 180, "already_quarantined": 1}
+    recovered, still_open = quarantine_state(path)
+    # O010 has never loaded, so both of its rejected versions wait for a correction.
+    assert sorted(still_open) == ["E007-X", "I997", "O010", "O010"]
+    assert [row[:-1] for row in recovered] == [row[:-1] for row in broken]
+    after = snapshot(path)
+    assert all(after[table] == healthy[table] for table in ("orders", "tracking_events", "invoices"))
+    assert load(path)["findings"] == report["findings"]
+    ingest(tmp_path, path)
+    assert quarantine_state(path)[0] == recovered and snapshot(path) == after
+
+
+def test_good_file_leaves_conflicts_and_fragments_open(tmp_path):
+    generate(tmp_path)
+    path = tmp_path / "test.db"
+    ingest(tmp_path, path)
+    orders, events = tmp_path / "orders.csv", tmp_path / "tracking.json"
+    good_orders, good_events = orders.read_bytes(), events.read_bytes()
+    change_order(tmp_path, "O020", contracted_rate="99.00")
+    ingest(tmp_path, path)
+    change_order(tmp_path, "O020", contracted_rate="unknown")
+    events.write_bytes(good_events[:-50])
+    ingest(tmp_path, path)
+    assert quarantine_state(path)[1].count("O020") == 2
+
+    orders.write_bytes(good_orders)
+    events.write_bytes(good_events)
+    ingest(tmp_path, path)
+    rows, still_open = quarantine_state(path)
+    assert sorted(still_open, key=str) == ["E007-X", "I997", None, "O010", "O020"]
+    assert "conflicting" in next(r[4] for r in rows if r[2] == "O020" and r[-1] is None)
+    ingest(tmp_path, path)
+    assert quarantine_state(path)[0] == rows
+
+
+@pytest.mark.parametrize("bad_first", [True, False])
+def test_bad_copy_beside_a_good_one_stays_open(tmp_path, bad_first):
+    generate(tmp_path)
+    path = tmp_path / "test.db"
+    feed = tmp_path / "tracking.json"
+    good = json.loads(feed.read_text())[0]
+    batch = [dict(good, event_timestamp="bad-time"), good]
+    feed.write_text(json.dumps(batch if bad_first else batch[::-1]))
+    for _ in range(2):
+        ingest(tmp_path, path)
+        assert good["event_id"] in quarantine_state(path)[1]
+    feed.write_text(json.dumps([good]))
+    ingest(tmp_path, path)
+    assert good["event_id"] not in quarantine_state(path)[1]
