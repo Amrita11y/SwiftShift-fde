@@ -50,7 +50,8 @@ def test_top_three_match_database(database):
             - julianday(promised_at)) AS days
           FROM orders o WHERE order_status != 'Cancelled')
         SELECT order_id, shipment_id, carrier, promised_at, contracted_rate_usd_cents,
-          CAST(ceil(round(days, 6)) AS INTEGER) * iif(customer_tier='Enterprise', 10000, 3000) AS cents
+          (CAST(round(days, 6) AS INTEGER) + (round(days, 6) > CAST(round(days, 6) AS INTEGER)))
+            * iif(customer_tier='Enterprise', 10000, 3000) AS cents
         FROM late WHERE days > 0 ORDER BY cents DESC, order_id LIMIT 3""")
     cases = top_three(load(database))
     assert [c["id"] for c in cases] == [f"SLA:{row[0]}" for row in expected]
@@ -177,7 +178,8 @@ def test_durations_match_database(database):
         text = diagnose(report, item)["diagnosis"]
         delivered, hours = query(database, """
             SELECT delivered IS NOT NULL,
-              (unixepoch(coalesce(delivered, '2026-12-01T00:00:00Z')) - unixepoch(promised_at)) / 3600
+              (CAST(strftime('%s', coalesce(delivered, '2026-12-01T00:00:00Z')) AS INTEGER)
+               - CAST(strftime('%s', promised_at) AS INTEGER)) / 3600
             FROM orders LEFT JOIN (SELECT order_id, min(event_timestamp) AS delivered FROM tracking_events
                                    WHERE status='Delivered' GROUP BY order_id) USING(order_id)
             WHERE order_id=?""", item["order_id"])[0]

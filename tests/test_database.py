@@ -3,7 +3,22 @@ from contextlib import closing
 
 import pytest
 
-from src.database import initialize
+from src.database import connect, initialize
+
+
+def test_resolution_requires_existing_quarantine(tmp_path):
+    path = tmp_path / "resolution.db"
+    initialize(path)
+    insert = "INSERT OR IGNORE INTO quarantine_resolutions(quarantine_id) VALUES (1)"
+    with closing(connect(path)) as db, db:
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            db.execute(insert)
+        db.execute("INSERT INTO quarantine(source, raw_payload, reason) VALUES ('orders', '{}', 'missing ID')")
+        db.execute(insert)
+    with closing(connect(path)) as db:
+        assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        assert db.execute("SELECT quarantine_id FROM quarantine_resolutions").fetchall() == [(1,)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 @pytest.fixture
@@ -46,6 +61,54 @@ def test_invalid_cents(db, amount):
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("""INSERT INTO invoices VALUES
             ('I1','O1','S1','Lake',?,0,'2026-11-02','{}')""", (amount,))
+
+
+ROWS = {
+    "orders": ("O1", "S1", "Lake", "C1", "Standard", "2026-11-01T08:00:00Z", "2026-11-04T08:00:00Z",
+               10000, 1234, "InTransit", "{}"),
+    "tracking_events": ("E1", "O1", "Lake", "PickedUp", "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", "{}"),
+    "invoices": ("I1", "O1", "S1", "Lake", 1234, 0, "2026-11-02", "{}"),
+    "quarantine": (1, "orders", "O1", "{", "Incomplete JSON", "2026-12-01T00:00:00.000Z"),
+    "quarantine_resolutions": (1, "2026-12-01T00:00:00.000Z"),
+}
+
+
+@pytest.mark.parametrize("table", ROWS)
+def test_every_column_rejects_other_types(db, table):
+    """The schema must stay type safe without STRICT, which older hosts cannot read."""
+    assert "STRICT" not in db.execute("SELECT sql FROM sqlite_master WHERE name=?", (table,)).fetchone()[0]
+    row = ROWS[table]
+    insert = f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})"
+    columns = [(r[1], r[2]) for r in db.execute(f"PRAGMA table_info({table})")]
+    assert len(columns) == len(row)
+    for index, (name, kind) in enumerate(columns):
+        # A row ID fills itself in when it is empty, and an unreadable record may have no ID.
+        optional = kind == "INTEGER" and index == 0 or name == "record_id"
+        wrong = [b"1", *([1.25, "unknown"] if kind == "INTEGER" else []), *([] if optional else [None])]
+        for value in wrong:
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(insert, (*row[:index], value, *row[index + 1:]))
+    db.execute(insert, row)
+    assert db.execute(f"SELECT * FROM {table}").fetchall() == [row]
+
+
+def test_database_with_strict_tables_still_works(tmp_path):
+    """Databases created before the portable schema keep loading without a rebuild."""
+    from src.database import SCHEMA, VERSION
+    from src.ingestion import ingest
+    from src.reconciliation import load, summary
+
+    if sqlite3.sqlite_version_info < (3, 37):
+        pytest.skip("This SQLite cannot create STRICT tables")
+    path = tmp_path / "strict.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(SCHEMA.read_text(encoding="utf-8").replace("\n);", "\n) STRICT;")
+                         + f"PRAGMA user_version = {VERSION};")
+        assert db.execute("SELECT count(*) FROM sqlite_master WHERE sql LIKE '%STRICT'").fetchone() == (5,)
+    first = ingest(path=path)
+    assert [counts["inserted"] for counts in first.values()] == [179, 711, 186]
+    assert not any(counts["inserted"] for counts in ingest(path=path).values())
+    assert summary(load(path))["total_cents"] == 84500 and load(path)["quarantined"] == 3
 
 
 def test_quarantine_and_reinitialization(tmp_path):

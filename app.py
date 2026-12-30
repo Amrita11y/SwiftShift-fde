@@ -1,12 +1,11 @@
 """SwiftShip operations. All financial values come from the read-only report."""
-import sqlite3
 from contextlib import closing
 from html import escape
 from pathlib import Path
 
 import streamlit as st
 
-from src.database import DATABASE
+from src.database import DATABASE, connect
 from src.delivery_chart import delivery_chart, palette, rolling_rates, shipment_chart, shipment_points
 from src.diagnosis import plain_time, top_three
 from src.email_generator import drafts
@@ -227,7 +226,7 @@ with st.expander("Calculation rules"):
              "Stalls add no separate penalty. Refund claims are evidence only.")
 
 st.subheader("Quarantine", anchor="quarantine")
-with closing(sqlite3.connect(DATABASE.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+with closing(connect(DATABASE, read_only=True)) as db:
     for source, ref, reason, raw, stamp, resolved in db.execute(
             """SELECT source,record_id,reason,raw_payload,quarantined_at,resolved_at
                FROM quarantine LEFT JOIN quarantine_resolutions USING(quarantine_id) ORDER BY quarantine_id"""):

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timedelta
 
-from src.database import DATABASE, VERSION
+from src.database import DATABASE, VERSION, connect
 from src.generate_data import AS_OF
 
 SLA = "SLA breach"
@@ -26,7 +26,7 @@ def usd(cents):
 
 
 def load(path=DATABASE):
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(connect(path, read_only=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         if db.execute("PRAGMA user_version").fetchone()[0] != VERSION:
