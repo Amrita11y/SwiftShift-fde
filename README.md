@@ -1,2 +1,174 @@
 # SwiftShift-fde
 Unified logistics reconciliation platform for ERP, carrier tracking, billing integration, exception detection and financial risk analysis.
+
+## SwiftShip Part A — generating the source feeds
+
+Run in PowerShell from the repository root with Python 3.11+ (tested on 3.15.2).
+Create the environment once. Calling its interpreter directly avoids changing
+PowerShell execution policy. Only the tests require a third-party package.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python -m pip check
+.\.venv\Scripts\python -m src.generate_data
+.\.venv\Scripts\python -m pytest -q
+```
+
+The generator overwrites the three output files. Use generate(folder, seed)
+with another Path to experiment separately. Seed 42 and the fixed observation
+time of 2026-12-01 00:00 UTC make the sample repeatable. Orders begin in November.
+These are demo choices. All amounts are USD strings so formatting errors survive
+until validation. Invoice dates are calendar dates. Other times use UTC.
+
+| File | Raw rows | What one row represents |
+| --- | ---: | --- |
+| data/orders.csv | 101 | One ERP order identified by order_id. Includes tier, carrier, shipment, status, order value, agreed shipping rate and promised deadline. |
+| data/tracking.json | 401 | One webhook delivery. event_id identifies the event. event_timestamp records when it happened and received_at records arrival. |
+| data/invoices.csv | 112 | One invoice identified by invoice_id. shipment_id exposes repeated charges even when IDs differ. refund_claim is separate from the charge. |
+
+Follow order_id across all three feeds. This sample assumes one shipment per order.
+The generator first builds consistent rows, then changes specific examples.
+The tests use independent expectations and regenerate into a temporary directory.
+
+| Inspect | Why it matters |
+| --- | --- |
+| O009 and E001-1 | Exact repeats should load only once. |
+| O002 | Pickup arrives after OutForDelivery. Sort by event time to reconstruct the journey. |
+| O021, I003 and I004 | Slash dates and a dollar prefix are readable variations. |
+| E999-1 and I998 | Keep readable evidence even though O999 and O998 are absent. |
+| O010, E007-X and I997 | Missing carrier, invalid timestamp and unreadable amount test future quarantine handling. |
+| I101 through I110 | Copies of I011 through I020 with new IDs are distinct source documents. |
+| O022 and O023 | Examples of delayed delivery with a refund claim and an unfinished journey. |
+
+Phase 7 below covers the complete Part A import and replay.
+
+## Phase 4 — SQLite schema
+
+Run `.\.venv\Scripts\python -m src.database` to initialize data/swiftship.sqlite3.
+Run `.\.venv\Scripts\python -m pytest -q` to test with temporary databases.
+Initialization creates schema version 1 in a transaction and never loads the feeds.
+The local database is ignored by Git. Use SQLite 3.38+ with JSON functions.
+
+| Table | Primary key | Purpose |
+| --- | --- | --- |
+| orders | order_id | One ERP order, including shipment reference, tier, promise and agreed price. |
+| tracking_events | event_id | One carrier event. Keep occurrence and receipt times separate. |
+| invoices | invoice_id | One billing document. Several may refer to the same shipment. |
+| quarantine | quarantine_id | A generated integer identifies rejected input even if the original ID is missing. |
+
+An order may have many events and many invoices. Both use order_id as a logical
+reference without a foreign key so an absent ERP row cannot block storage.
+Indexes support ordering an order's events by event_timestamp and finding bills
+by order_id and shipment_id. Join each feed separately when counting records
+to avoid multiplying events by invoices.
+
+The intended timestamp format is UTC ISO 8601 with Z. invoice_date is YYYY-MM-DD.
+STRICT tables enforce integer USD cents and checks reject negative amounts.
+Original fields including currency remain in raw_payload as JSON. The sample
+uses USD only. Quarantine accepts arbitrary text and requires a reason.
+Its unique source and raw_payload pair identifies exact repeats, including
+rows without IDs. A changed payload can be stored separately.
+
+Primary keys reject repeated IDs. The import phase must still decide whether
+a repeat is identical or conflicting, parse dates and amounts, and write
+quarantine reasons. Repeating initialization only verifies schema setup.
+
+## Phase 5 — validate without importing
+
+Run `.\.venv\Scripts\python -m src.check_data` from the project root.
+Run `.\.venv\Scripts\python -m pytest -q` for regression tests.
+
+The expected dry run accepts 100/101 orders, 400/401 events and 111/112 invoices.
+Two repeated IDs remain in those totals. O010 has a blank carrier, E007-X has
+a bad event timestamp and I997 has an unreadable amount. No rows are persisted.
+
+Call validate(source, record) in src/validation.py with orders, tracking or
+invoices and a decoded record. Result contains source, trimmed ID when readable,
+and a JSON snapshot of the original fields, not the original CSV bytes.
+A successful result has a schema-ready row and the applied USD rate for money
+feeds. A failed result has no row and reports the first error. File errors
+such as a malformed JSON document are separate from individual bad records.
+
+- Require nonblank text for all contracted fields. Trim whitespace, preserve
+  ID case, reject NUL characters and keep extra named fields in the snapshot.
+  Missing refund claims are unknown, so zero must be explicit.
+- Match tiers and statuses case-insensitively and restore canonical spelling.
+  Tiers are Standard and Enterprise. Events allow PickedUp, InTransit, Delayed,
+  OutForDelivery and Delivered. The demo ERP also accepts Pending, Confirmed,
+  Shipped and Cancelled. Reject a promised deadline before order creation.
+- Dates use YYYY-MM-DD or YYYY/MM/DD. Invoice dates stay calendar dates.
+  Timestamps require T and HH:MM:SS, optionally Z or a signed HH:MM offset.
+  Assume UTC if absent and emit UTC with Z. Reject ambiguous dates, invalid
+  calendar values and fractional seconds. Keep event and receipt times separate.
+- Require a currency code. Amounts are unsigned decimal strings with an optional
+  matching dollar or euro symbol. Reject grouping separators, exponent notation,
+  nonfinite values and amounts beyond signed SQLite integer capacity.
+  Multiply by USD per unit and 100 using Decimal, then round once, half up.
+  src/config.py defines synthetic rates of 1 USD per USD and 1.10 USD per EUR.
+  The seed uses only USD. Tests exercise EUR. No network lookup occurs.
+- Preserve unmatched references, repeated IDs and arrival order. The dry run
+  does not reconcile orders, resolve conflicts or write quarantine entries.
+
+## Phase 6 — store rejected records
+
+Run `.\.venv\Scripts\python -m src.quarantine` to validate the three feeds and
+store only row failures. Run `.\.venv\Scripts\python -m pytest -q tests/test_quarantine.py`
+to check first write, replay, identity and transaction rollback.
+
+Each entry keeps the source, readable ID (or SQL NULL), JSON snapshot of decoded
+fields, first validation error verbatim and UTC insertion time. SQLite assigns
+quarantine_id. The snapshot preserves field values, not CSV quoting or file bytes.
+File parsing failures stop the run before any writes. A database failure rolls
+back the batch. Valid rows, including readable orphans, are skipped by this command.
+
+The unique key is (source, raw_payload). ON CONFLICT for this key skips the
+repeat without updating the original timestamp or reason. The same ID with a
+changed rejected payload can produce a second entry. Field order affects payload
+text, so reordered JSON keys can count as a new entry. A corrected row does not
+erase earlier evidence. The shared save_rejection function also accepts an
+explicit conflict reason from the existing importer.
+
+With the seed feeds, an empty quarantine receives O010, E007-X and I997.
+An identical repeat reports zero new rows and three already stored.
+
+```sql
+SELECT quarantine_id, source, record_id, reason, quarantined_at, raw_payload
+FROM quarantine ORDER BY quarantine_id;
+```
+
+## Phase 7 — import and verify replay
+
+With the three seed files present, run these commands from the project root.
+The importer initializes SQLite automatically. No separate quarantine run is needed.
+
+```powershell
+.\.venv\Scripts\python -m src.ingestion
+.\.venv\Scripts\python -m src.ingestion
+.\.venv\Scripts\python -m pytest -q
+```
+
+| Feed | Input | First inserts | First duplicates | First quarantined | Replay duplicates | Replay already quarantined |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Orders | 101 | 99 | 1 | 1 | 100 | 1 |
+| Tracking | 401 | 399 | 1 | 1 | 400 | 1 |
+| Invoices | 112 | 111 | 0 | 1 | 111 | 1 |
+
+These first-run counts assume empty tables. A populated seed database gives the
+replay counts immediately. If Phase 6 ran alone, its three rejections already
+exist. Tests use temporary databases so you can verify a fresh run safely.
+
+The first valid row for each order_id, event_id or invoice_id wins. The importer
+compares normalized columns except raw_payload. Equivalent timestamp formats
+therefore match. Changes only in extra source fields also count as duplicates.
+If normalized fields differ, quarantine keeps the incoming payload and lists
+the changed columns. The accepted row stays intact. Different invoice IDs
+on one shipment remain separate documents.
+
+The importer reads all feeds before writing. A file parsing error stops the run.
+BEGIN IMMEDIATE reserves the SQLite writer before checking existing IDs. All
+business and quarantine writes commit together. An unexpected write error
+rolls back the whole batch. A rejected row is a handled outcome.
+
+The ingestion tests compare every column across replay, exercise conflicting
+IDs in each feed and force an invoice failure after earlier writes to check rollback.
