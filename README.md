@@ -133,10 +133,13 @@ The unique key is (source, raw_payload). ON CONFLICT for this key skips the
 repeat without updating the original timestamp or reason. The same ID with a
 changed rejected payload can produce a second entry. Field order affects payload
 text, so reordered JSON keys can count as a new entry. A corrected row does not
-erase earlier evidence. When the importer first accepts a record with the same source
-and ID, it marks the earlier entries resolved. They stay visible but leave the
-quarantine count. Entries without an ID and conflicts with an accepted record stay
-open, because the code cannot tell whether they were fixed. The shared save_rejection function also accepts an
+erase earlier evidence. When a valid record with the same source and ID loads, or
+reloads after a broken file, the importer marks earlier format errors resolved. They
+stay visible but leave the quarantine count. An entry stays open while its bad row is
+still in the file. Entries without an ID and conflicts with an accepted record also stay
+open, because the code cannot tell whether they were fixed. Once resolved, an entry
+stays resolved even if the identical bad row returns, so check the import output for
+already_quarantined after an outage. The shared save_rejection function also accepts an
 explicit conflict reason from the existing importer.
 
 With the seed feeds, an empty quarantine receives O010, E007-X and I997.
