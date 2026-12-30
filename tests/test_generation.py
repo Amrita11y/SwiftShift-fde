@@ -2,6 +2,7 @@ import csv
 import json
 from collections import Counter
 from datetime import datetime
+from decimal import Decimal
 
 from src.generate_data import DATA, generate
 
@@ -24,12 +25,12 @@ def test_reproducible(tmp_path):
 
 def test_links_and_counts():
     lookup = {o["order_id"]: o for o in orders}
-    assert len(lookup) == 100 and len(orders) == 101
+    assert len(lookup) == 180 and len(orders) == 181
     assert orders[8] == orders[-1]
     assert [o["order_id"] for o in orders if not o["carrier"]] == ["O010"]
     datetime.strptime(lookup["O021"]["order_date"], "%Y/%m/%dT%H:%M:%SZ")
-    assert len(events) == 401
-    assert len({b["invoice_id"] for b in bills}) == len(bills) == 112
+    assert len(events) == 713
+    assert len({b["invoice_id"] for b in bills}) == len(bills) == 187
     for feed, orphan in [(events, "O999"), (bills, "O998")]:
         assert [r["order_id"] for r in feed if r["order_id"] not in lookup] == [orphan]
         for r in feed:
@@ -57,10 +58,50 @@ def test_webhooks():
 
 
 def test_billing():
-    for i, (order, bill) in enumerate(zip(orders[:100], bills[:100], strict=True), 1):
+    for i, (order, bill) in enumerate(zip(orders[:180], bills[:180], strict=True), 1):
         assert bill["order_id"] == order["order_id"]
-        assert bill["invoiced_amount"] == ("$" if i == 4 else "") + order["contracted_rate"]
+        extra = {31: 5, 76: 12, 151: 8}.get(i, 0)
+        expected = Decimal(order["contracted_rate"]) + extra
+        assert bill["invoiced_amount"] == ("$" if i == 4 else "") + f"{expected:.2f}"
         datetime.strptime(bill["invoice_date"], "%Y/%m/%d" if i == 3 else "%Y-%m-%d")
-    assert bills[101]["invoiced_amount"] == "unknown"
-    for original, repeat in zip(bills[10:20], bills[102:], strict=True):
+    assert bills[181]["invoiced_amount"] == "unknown"
+    for original, repeat in zip(bills[10:15], bills[182:], strict=True):
         assert repeat == dict(original, invoice_id=repeat["invoice_id"])
+
+
+def test_clean_baseline_has_no_findings():
+    from src.generate_data import baseline
+    from src.reconciliation import reconcile
+    from src.validation import validate
+
+    master, journeys, invoices = baseline()
+    def clean(name, feed):
+        results = [validate(name, row) for row in feed]
+        assert all(result.reason is None for result in results)
+        return [result.row for result in results]
+    r = reconcile(clean("orders", master.values()),
+                  clean("tracking", [e for sequence in journeys.values() for e in sequence]),
+                  clean("invoices", invoices.values()))
+    assert len(r["eligible"]) == 180 and not r["findings"]
+
+
+def test_seed_chronology_and_carrier_balance():
+    from src.generate_data import AS_OF
+    master = {o["order_id"]: o for o in orders}
+    assert sorted(Counter(o["carrier"] for o in master.values() if o["carrier"]).values()) == [59, 60, 60]
+    durations = set()
+    for oid, order in master.items():
+        start = datetime.fromisoformat(order["order_date"].replace("/", "-"))
+        due = datetime.fromisoformat(order["promised_at"])
+        assert (due-start).total_seconds() == 72*3600
+        by_id = {e["event_id"]: e for e in events if e["order_id"] == oid and e["event_id"] != "E007-X"}
+        last = start
+        for _, e in sorted(by_id.items()):
+            instant = datetime.fromisoformat(e["event_timestamp"])
+            assert last < instant <= datetime.fromisoformat(e["received_at"]) <= AS_OF
+            last = instant
+            if e["status"] == "Delivered":
+                durations.add(instant-start)
+        expected = {"O091": 0, "O023": 2, "O080": 2, "O136": 2}
+        assert len(by_id) == expected.get(oid, 4)
+    assert len(durations) > 30

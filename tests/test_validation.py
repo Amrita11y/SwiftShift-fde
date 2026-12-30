@@ -76,7 +76,7 @@ def test_missing_id_and_non_object():
 def test_all_feeds_against_temporary_schema(tmp_path):
     path = tmp_path / "check.sqlite3"
     initialize(path)
-    expected = {"orders": (101, 100, 99), "tracking": (401, 400, 399), "invoices": (112, 111, 111)}
+    expected = {"orders": (181, 180, 179), "tracking": (713, 712, 711), "invoices": (187, 186, 186)}
     faults = {}
     with closing(sqlite3.connect(path)) as db:
         for source, results in inspect_feeds():

@@ -65,12 +65,84 @@ def test_real_batch(tmp_path):
     r = load(path)
     assert r == load(path)
     s = summary(r)
-    assert len({x["id"] for x in r["findings"]}) == len(r["findings"]) == 17
-    assert (s["eligible"], s["breaches"], s["quarantined"]) == (99, 2, 3)
+    expected = {
+        "SLA": "O022 O023 O035 O064 O080 O105 O149",
+        "STALL": "O023 O080 O136",
+        "RATE": "I031 I076 I151",
+        "REPEAT": "I211 I212 I213 I214 I215",
+        "CANCEL": "I091", "STATE": "O112",
+        "UNKNOWN": "I010 I998", "TRACK": "O010 O999",
+    }
+    assert sorted(x["id"] for x in r["findings"]) == sorted(
+        f"{kind}:{ref}" for kind, refs in expected.items() for ref in refs.split())
+    assert (s["eligible"], s["breaches"], s["quarantined"]) == (178, 7, 3)
+    assert {x["tier"] for x in r["findings"] if x["category"] == SLA} == {"Standard", "Enterprise"}
+    assert all(x["cents"] == 0 for x in r["findings"] if x["category"] == STALL)
+    assert len({x["carrier"] for x in r["findings"] if x["category"] == SLA}) == 3
+
+    # Independent charge ledger. Aggregate scans before joining to orders.
     with closing(sqlite3.connect(path)) as db:
-        duplicate, = db.execute("SELECT sum(invoiced_amount_usd_cents) FROM invoices WHERE invoice_id BETWEEN 'I101' AND 'I110'").fetchone()
-        unknown, = db.execute("SELECT sum(invoiced_amount_usd_cents) FROM invoices LEFT JOIN orders USING(order_id) WHERE orders.order_id IS NULL").fetchone()
-    assert s["by_type"] == {BILL: duplicate, OTHER: unknown, SLA: 8*3000, STALL: 0}
-    assert sum(s["by_carrier"].values()) == s["total_cents"] == 71100
-    assert [v for _, v in s["fixes"]] == [39900, 24000, 7200]
-    assert [x["id"] for x in r["findings"][:3]] == ["SLA:O023", "REPEAT:I109", "REPEAT:I110"]
+        ledger = db.execute("""
+            WITH deliveries AS (
+              SELECT order_id, min(event_timestamp) AS delivered
+              FROM tracking_events WHERE status='Delivered' GROUP BY order_id
+            ), late AS (
+              SELECT o.*, unixepoch(coalesce(delivered, ?)) - unixepoch(promised_at) AS seconds
+              FROM orders o LEFT JOIN deliveries USING(order_id)
+              WHERE order_status != 'Cancelled'
+            ), bills AS (
+              SELECT i.*, row_number() OVER (
+                  PARTITION BY order_id, shipment_id ORDER BY invoice_date, invoice_id
+              ) AS seq FROM invoices i WHERE invoiced_amount_usd_cents > 0
+            )
+            SELECT order_id, carrier, 'sla', ((seconds + 86399) / 86400) *
+              CASE customer_tier WHEN 'Enterprise' THEN 10000 ELSE 3000 END
+              FROM late WHERE seconds > 0
+            UNION ALL
+            SELECT invoice_id, i.carrier, CASE WHEN o.order_id IS NULL THEN 'unknown' ELSE 'bill' END,
+              CASE WHEN o.order_id IS NULL OR seq > 1 OR order_status='Cancelled'
+                   THEN invoiced_amount_usd_cents
+                   WHEN invoiced_amount_usd_cents * 100 > contracted_rate_usd_cents * 102
+                   THEN invoiced_amount_usd_cents - contracted_rate_usd_cents ELSE 0 END
+            FROM bills i LEFT JOIN orders o USING(order_id, shipment_id)
+        """, (stamp(AS_OF),)).fetchall()
+    category = {"sla": SLA, "unknown": OTHER, "bill": BILL}
+    actual = sorted((x["invoice_id"] or x["order_id"], x["carrier"], x["category"], x["cents"])
+                    for x in r["findings"] if x["cents"])
+    assert actual == sorted((ref, carrier, category[k], c) for ref, carrier, k, c in ledger if c)
+    assert s["by_type"] == {BILL: 32300, OTHER: 4200, SLA: 48000, STALL: 0}
+    assert s["by_carrier"] == {name: sum(c for _, carrier, _, c in ledger if carrier == name)
+                               for name in ("PineParcel", "LakeFreight", "OakExpress")}
+    assert sum(s["by_carrier"].values()) == s["total_cents"] == 84500
+    assert [v for _, v in s["fixes"]] == [48000, 32300, 4200]
+    assert [x["id"] for x in r["findings"][:3]] == ["SLA:O035", "SLA:O080", "SLA:O105"]
+
+
+@pytest.mark.parametrize("seconds,amount", [(-1, 0), (0, 0), (1, 10000), (86400, 10000), (86401, 20000)])
+@pytest.mark.parametrize("delivered", [True, False])
+def test_deadline_seconds_and_day_rounding(seconds, amount, delivered):
+    end = AS_OF - timedelta(hours=1) if delivered else AS_OF
+    order = dict(ORDER, promised_at=stamp(end - timedelta(seconds=seconds)),
+                 order_status="Delivered" if delivered else "InTransit")
+    events = [event(60, "Delivered")] if delivered else []
+    assert summary(reconcile([order], events, []))["total_cents"] == amount
+
+
+@pytest.mark.parametrize("seconds,stalled", [(172799, False), (172800, False), (172801, True)])
+def test_stall_by_actual_time(seconds, stalled):
+    scan = dict(event(0), event_timestamp=stamp(AS_OF - timedelta(seconds=seconds)))
+    assert any(x["category"] == STALL for x in reconcile([ORDER], [scan], [])["findings"]) == stalled
+
+
+def test_ignore_reports_received_after_cutoff():
+    future = dict(event(100, "Delivered"), received_at=stamp(AS_OF + timedelta(seconds=1)))
+    result = reconcile([ORDER], [event(3000), future], [])
+    assert {x["category"] for x in result["findings"]} == {SLA, STALL}
+
+
+def test_one_charge_per_invoice_when_rules_overlap():
+    for status, amount in [("Cancelled", 2600), ("InTransit", 1600)]:
+        report = reconcile([dict(ORDER, order_status=status)], [], [bill(1200), bill(1400, "J")])
+        charges = [x for x in report["findings"] if x["category"] == BILL]
+        assert len({x["invoice_id"] for x in charges}) == len(charges) == 2
+        assert sum(x["cents"] for x in charges) == amount

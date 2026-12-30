@@ -2,7 +2,7 @@
 import streamlit as st
 
 from src.database import DATABASE
-from src.delivery_chart import delivery_chart, weekly_rates
+from src.delivery_chart import delivery_chart, rolling_rates
 from src.ingestion import ingest
 from src.reconciliation import BILL, load, summary, usd
 
@@ -24,7 +24,7 @@ c.metric(f"Overcharges · {sum(i['category']==BILL for i in items)} bills",
          usd(metrics["by_type"].get(BILL, 0)))
 d.metric("Quarantined records", metrics["quarantined"])
 
-rates = weekly_rates(report)
+rates = rolling_rates(report)
 if rates:
     st.altair_chart(delivery_chart(rates), theme=None, width="stretch")
 

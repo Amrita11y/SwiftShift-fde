@@ -15,6 +15,11 @@ python -m venv .venv
 .\.venv\Scripts\python -m pytest -q
 ```
 
+**Upgrading from the original seed** — Close the local server and keep a
+backup of the old database before switching seed versions. Use a fresh SQLite
+file for the new version. The two seeds reuse IDs, so importing one over the
+other would quarantine legitimate differences. Identical replays are safe.
+
 The generator overwrites the three output files. Use generate(folder, seed)
 with another Path to experiment separately. Seed 42 and the fixed observation
 time of 2026-12-01 00:00 UTC make the sample repeatable. Orders begin in November.
@@ -23,9 +28,9 @@ until validation. Invoice dates are calendar dates. Other times use UTC.
 
 | File | Raw rows | What one row represents |
 | --- | ---: | --- |
-| data/orders.csv | 101 | One ERP order identified by order_id. Includes tier, carrier, shipment, status, order value, agreed shipping rate and promised deadline. |
-| data/tracking.json | 401 | One webhook delivery. event_id identifies the event. event_timestamp records when it happened and received_at records arrival. |
-| data/invoices.csv | 112 | One invoice identified by invoice_id. shipment_id exposes repeated charges even when IDs differ. refund_claim is separate from the charge. |
+| data/orders.csv | 181 | One ERP order identified by order_id. Includes tier, carrier, shipment, status, order value, agreed shipping rate and promised deadline. |
+| data/tracking.json | 713 | One webhook delivery. event_id identifies the event. event_timestamp records when it happened and received_at records arrival. |
+| data/invoices.csv | 187 | One invoice identified by invoice_id. shipment_id exposes repeated charges even when IDs differ. refund_claim is separate from the charge. |
 
 Follow order_id across all three feeds. This sample assumes one shipment per order.
 The generator first builds consistent rows, then changes specific examples.
@@ -37,8 +42,8 @@ The tests use independent expectations and regenerate into a temporary directory
 | O002 | Pickup arrives after OutForDelivery. Sort by event time to reconstruct the journey. |
 | O021, I003 and I004 | Slash dates and a dollar prefix are readable variations. |
 | E999-1 and I998 | Keep readable evidence even though O999 and O998 are absent. |
-| O010, E007-X and I997 | Missing carrier, invalid timestamp and unreadable amount test future quarantine handling. |
-| I101 through I110 | Copies of I011 through I020 with new IDs are distinct source documents. |
+| O010, E007-X and I997 | Missing carrier, invalid timestamp and unreadable amount test quarantine handling. |
+| I211 through I215 | Copies of I011 through I015 with new IDs are distinct source documents. |
 | O022 and O023 | Examples of delayed delivery with a refund claim and an unfinished journey. |
 
 Phase 7 below covers the complete Part A import and replay.
@@ -79,7 +84,7 @@ quarantine reasons. Repeating initialization only verifies schema setup.
 Run `.\.venv\Scripts\python -m src.check_data` from the project root.
 Run `.\.venv\Scripts\python -m pytest -q` for regression tests.
 
-The expected dry run accepts 100/101 orders, 400/401 events and 111/112 invoices.
+The expected dry run accepts 180/181 orders, 712/713 events and 186/187 invoices.
 Two repeated IDs remain in those totals. O010 has a blank carrier, E007-X has
 a bad event timestamp and I997 has an unreadable amount. No rows are persisted.
 
@@ -150,9 +155,9 @@ The importer initializes SQLite automatically. No separate quarantine run is nee
 
 | Feed | Input | First inserts | First duplicates | First quarantined | Replay duplicates | Replay already quarantined |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Orders | 101 | 99 | 1 | 1 | 100 | 1 |
-| Tracking | 401 | 399 | 1 | 1 | 400 | 1 |
-| Invoices | 112 | 111 | 0 | 1 | 111 | 1 |
+| Orders | 181 | 179 | 1 | 1 | 180 | 1 |
+| Tracking | 713 | 711 | 1 | 1 | 712 | 1 |
+| Invoices | 187 | 186 | 0 | 1 | 186 | 1 |
 
 These first-run counts assume empty tables. A populated seed database gives the
 replay counts immediately. If Phase 6 ran alone, its three rejections already
@@ -223,3 +228,37 @@ carrier totals, action priorities and quarantine count remain global.
 
 Run `.\.venv\Scripts\python -m pytest -q` for the full suite including the
 dashboard interactions. No API key or external data service is required.
+
+### Seed coverage and rolling performance
+
+Seed 42 assigns 180 orders evenly across three carriers before validation.
+A clean journey takes 28–71 hours with a 72-hour deadline. The generator
+introduces specific test cases after building that baseline. These are
+simulations, not measured failure rates or claims about any carrier.
+
+| Scenario | Source IDs |
+| --- | --- |
+| Delivered late | O022, O035, O064, O105, O149 |
+| Overdue and stalled | O023, O080 |
+| Stalled before deadline | O136 |
+| Above contract tolerance | I031, I076, I151 |
+| Billed after cancellation | I091 |
+| ERP still in transit despite a delivery scan | O112 |
+| Missing ERP after quarantine | O010, including I010 and associated scans |
+
+The chart uses 24 complete seven-day UTC windows ending November 7–30.
+It weights orders equally by promised date. Hover to see the window counts
+and final-day counts. Overlapping points must never be added together.
+The global SLA KPI uses all 178 valid non-cancelled orders, including O136
+whose deadline is in December. The November chart excludes that future promise.
+
+Stalls direct operations to investigate. Only an overdue promise incurs the
+estimated SLA charge. The same invoice can contribute once, even if both
+duplicate and above tolerance. The tests check exact expected IDs against
+an independent fixture, calculate a separate SQL ledger from source records,
+and verify every rolling point against delivery timestamps.
+
+For the supplied seed the 1,081 input rows give 1,076 accepted records,
+two repeats and three quarantine entries. The dashboard reports 24 findings,
+including seven SLA breaches and nine billing exceptions. Estimated penalties
+are USD 480, potential billing recoveries USD 323 and unmatched invoices USD 42.

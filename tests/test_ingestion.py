@@ -21,13 +21,13 @@ def test_batch(tmp_path):
     path = tmp_path / "test.db"
     first = ingest(path=path)
     assert first == {
-        "orders": {"inserted": 99, "duplicate": 1, "quarantined": 1},
-        "tracking": {"inserted": 399, "duplicate": 1, "quarantined": 1},
-        "invoices": {"inserted": 111, "quarantined": 1},
+        "orders": {"inserted": 179, "duplicate": 1, "quarantined": 1},
+        "tracking": {"inserted": 711, "duplicate": 1, "quarantined": 1},
+        "invoices": {"inserted": 186, "quarantined": 1},
     }
     before = snapshot(path)
     assert {k: len(v) for k, v in before.items()} == {
-        "orders": 99, "tracking_events": 399, "invoices": 111, "quarantine": 3}
+        "orders": 179, "tracking_events": 711, "invoices": 186, "quarantine": 3}
     assert {r[2]: r[4] for r in before["quarantine"]} == {
         "O010": "carrier: required",
         "E007-X": "event_timestamp: unsupported timestamp 'bad-time'",
