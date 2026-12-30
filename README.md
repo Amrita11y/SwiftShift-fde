@@ -4,6 +4,10 @@ SwiftShip Logistics, an assignment scenario, runs on three systems that do not t
 an ERP, carrier tracking and a billing ledger. Late deliveries and billing errors go unnoticed as a
 result. This application connects the three, flags each problem and calculates what it could cost.
 
+**[Open the live dashboard](https://swiftship-reconciliation-amrita.streamlit.app/)**
+
+[![SwiftShip operations overview and exception explorer filtered to LakeFreight Enterprise orders](docs/dashboard.png)](https://swiftship-reconciliation-amrita.streamlit.app/)
+
 ## Key findings
 
 | Metric | November 2026 sample | Basis |
@@ -89,8 +93,5 @@ Every application connection enforces foreign keys.
 
 ## Customer handover
 
-[CUSTOMER_HANDOVER.md](CUSTOMER_HANDOVER.md) is in progress.
-
-## Live dashboard
-
-Not deployed yet. The public link will be added here.
+[Read the customer handover](CUSTOMER_HANDOVER.md) for the financial findings, 30-day rollout,
+incident procedures and recovery targets.
