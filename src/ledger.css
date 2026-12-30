@@ -1,0 +1,31 @@
+.ledger {position:relative;overflow:auto;max-height:266px;border:1px solid var(--edge);border-radius:9px;
+color:var(--ink);background:var(--panel);scrollbar-color:var(--muted) var(--soft);scrollbar-width:thin}
+table{width:100%;border-collapse:separate;border-spacing:0;font:14px "Segoe UI",sans-serif;color:inherit}
+th,td{white-space:nowrap;text-align:left;padding:0 15px;height:44px;border-bottom:1px solid var(--edge)}
+th{height:36px;position:sticky;top:0;background:var(--soft);z-index:1}
+button{cursor:pointer;border:0;background:none;font:inherit;color:inherit;padding:5px 0}
+th button{font:600 11px "Segoe UI",sans-serif;letter-spacing:.07em;color:var(--muted);text-transform:uppercase}
+th[aria-sort] button,th button:hover{color:var(--accent)}
+td:first-child,td:nth-child(5),td:last-child{font:13px Consolas,monospace}
+td:last-child,th:last-child{text-align:right;font-weight:600}
+td:last-child:after{content:' ›';padding-left:12px;color:var(--muted)}
+tbody tr{cursor:pointer}
+tbody tr:hover,tbody tr:focus-within{background:var(--soft)}
+.selected{background:color-mix(in srgb,var(--accent) 11%,var(--panel))}
+.selected td:first-child{box-shadow:inset 3px 0 var(--accent);color:var(--accent);font-weight:bold}
+.badge{display:inline-block;font-size:12px;padding:2px 9px;border:1px solid var(--edge);border-radius:6px}
+.selected .badge{color:var(--accent);border-color:var(--accent)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:700px){
+table,tbody,thead{display:block}thead{position:sticky;top:0;z-index:1;background:var(--soft)}
+thead tr{display:flex;justify-content:space-between}
+th:nth-child(3),th:nth-child(4),th:nth-child(5){display:none}
+th{height:auto;padding:4px 8px}
+tbody tr{display:grid;grid-template-columns:1fr auto;align-items:center;padding:7px 10px;border-bottom:1px solid var(--edge)}
+td{padding:1px 0;height:auto;border:none;font-size:12px}
+td:nth-child(even){text-align:right}
+td:nth-child(5):before{content:"Invoice ";font:11px "Segoe UI",sans-serif}
+.selected{box-shadow:inset 3px 0 var(--accent)}
+.selected td:first-child{box-shadow:none}
+.ledger{max-height:290px}
+}
