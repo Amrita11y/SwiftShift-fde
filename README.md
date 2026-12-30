@@ -5,7 +5,7 @@ Unified logistics reconciliation platform for ERP, carrier tracking, billing int
 
 Run in PowerShell from the repository root with Python 3.11+ (tested on 3.15.2).
 Create the environment once. Calling its interpreter directly avoids changing
-PowerShell execution policy. Only the tests require a third-party package.
+PowerShell execution policy. The core pipeline uses the standard library. The dashboard and tests require packages.
 
 ```powershell
 python -m venv .venv
@@ -172,3 +172,54 @@ rolls back the whole batch. A rejected row is a handled outcome.
 
 The ingestion tests compare every column across replay, exercise conflicting
 IDs in each feed and force an invoice failure after earlier writes to check rollback.
+
+## Part B — local operations dashboard
+
+After installing requirements-dev.txt, run the following from the project root.
+For dashboard-only use, install requirements.txt. The app imports the included
+seed files if the SQLite file is absent. For an existing empty or stale database,
+run ingestion first. Refresh the Streamlit page after changing the data.
+
+```powershell
+.\.venv\Scripts\python -m src.ingestion
+.\.venv\Scripts\python -m src.reconciliation
+.\.venv\Scripts\python -m streamlit run app.py --server.address 127.0.0.1
+```
+
+The reconciliation command emits a summary in cents and the three highest
+individual exposures with complete source evidence. In Python, use
+`report = load()` from src.reconciliation, then
+`report["evidence"][finding["order_id"]]`. Missing ERP is None, absent feeds
+are empty lists and absent delivery scans have no actual delivery timestamp.
+Findings are recomputed from one read-only SQLite snapshot. IDs combine a
+rule code with the order or invoice ID. Ranking uses descending cents then ID.
+The dashboard filters the investigation list and its subtotal. Overview KPIs,
+carrier totals, action priorities and quarantine count remain global.
+
+### Illustrative policy for the November seed
+
+- Cutoff is 2026-12-01 00:00 UTC. Consider orders created by cutoff, scans that
+  occurred and arrived by cutoff and bills dated through the cutoff calendar
+  date. The seed spans November. This is a snapshot, not a rolling month filter.
+- SLA rate uses distinct non-cancelled ERP orders. Carrier scans establish
+  delivery. Use the first Delivered scan or cutoff if absent. Strictly past the
+  promise, charge each started 24 hours at USD 100 Enterprise or USD 30 Standard.
+  These rates are demo assumptions. A later active scan after delivery flags a
+  conflict. Cancellation takes precedence over SLA and stall calculations.
+- PickedUp, InTransit, Delayed and OutForDelivery are active. More than 48 hours
+  since the latest event with no delivery flags a stall. No incremental dollars
+  are assigned without a separate loss estimate.
+- Assume one shipment per order and one positive bill per shipment. Split
+  billing and credits are unsupported. Sort by invoice date then ID. Above
+  102% of contract, count the full excess on the first bill. Count subsequent
+  bills or cancelled charges in full, once per invoice. Claims add no dollars.
+- Keep unmatched orders and shipment mismatches separate. Their invoices are
+  unverified exposure at face value. Tracking alone and state conflicts add zero.
+  Missing ERP implies Unknown tier. Invoice exposure follows the billed carrier,
+  SLA follows ERP. No charge is allocated to more than one action.
+- Rank fixes by category exposure, breaking ties by category name. The amounts
+  combine potential recoveries, estimates and unverified charges. They are
+  neither confirmed losses nor guaranteed monthly savings.
+
+Run `.\.venv\Scripts\python -m pytest -q` for the full suite including the
+dashboard interactions. No API key or external data service is required.
