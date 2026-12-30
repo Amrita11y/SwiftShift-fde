@@ -52,7 +52,8 @@ Phase 7 below covers the complete Part A import and replay.
 
 Run `.\.venv\Scripts\python -m src.database` to initialize data/swiftship.sqlite3.
 Run `.\.venv\Scripts\python -m pytest -q` to test with temporary databases.
-Initialization creates schema version 1 in a transaction and never loads the feeds.
+Initialization creates schema version 2 in a transaction and never loads the feeds.
+It upgrades a version 1 database by adding quarantine_resolutions. Existing rows stay as they are.
 The local database is ignored by Git. Use SQLite 3.38+ with JSON functions.
 
 | Table | Primary key | Purpose |
@@ -61,6 +62,7 @@ The local database is ignored by Git. Use SQLite 3.38+ with JSON functions.
 | tracking_events | event_id | One carrier event. Keep occurrence and receipt times separate. |
 | invoices | invoice_id | One billing document. Several may refer to the same shipment. |
 | quarantine | quarantine_id | A generated integer identifies rejected input even if the original ID is missing. |
+| quarantine_resolutions | quarantine_id | Marks a rejected entry as resolved once its corrected record loads. |
 
 An order may have many events and many invoices. Both use order_id as a logical
 reference without a foreign key so an absent ERP row cannot block storage.
@@ -92,8 +94,8 @@ Call validate(source, record) in src/validation.py with orders, tracking or
 invoices and a decoded record. Result contains source, trimmed ID when readable,
 and a JSON snapshot of the original fields, not the original CSV bytes.
 A successful result has a schema-ready row and the applied USD rate for money
-feeds. A failed result has no row and reports the first error. File errors
-such as a malformed JSON document are separate from individual bad records.
+feeds. A failed result has no row and reports the first error. Text that never
+became a record is handled earlier, by src/read_feeds.py.
 
 - Require nonblank text for all contracted fields. Trim whitespace, preserve
   ID case, reject NUL characters and keep extra named fields in the snapshot.
@@ -124,14 +126,17 @@ to check first write, replay, identity and transaction rollback.
 Each entry keeps the source, readable ID (or SQL NULL), JSON snapshot of decoded
 fields, first validation error verbatim and UTC insertion time. SQLite assigns
 quarantine_id. The snapshot preserves field values, not CSV quoting or file bytes.
-File parsing failures stop the run before any writes. A database failure rolls
+A file that cannot be used at all stops the run before any writes. A database failure rolls
 back the batch. Valid rows, including readable orphans, are skipped by this command.
 
 The unique key is (source, raw_payload). ON CONFLICT for this key skips the
 repeat without updating the original timestamp or reason. The same ID with a
 changed rejected payload can produce a second entry. Field order affects payload
 text, so reordered JSON keys can count as a new entry. A corrected row does not
-erase earlier evidence. The shared save_rejection function also accepts an
+erase earlier evidence. When the importer first accepts a record with the same source
+and ID, it marks the earlier entries resolved. They stay visible but leave the
+quarantine count. Entries without an ID and conflicts with an accepted record stay
+open, because the code cannot tell whether they were fixed. The shared save_rejection function also accepts an
 explicit conflict reason from the existing importer.
 
 With the seed feeds, an empty quarantine receives O010, E007-X and I997.
@@ -170,7 +175,28 @@ If normalized fields differ, quarantine keeps the incoming payload and lists
 the changed columns. The accepted row stays intact. Different invoice IDs
 on one shipment remain separate documents.
 
-The importer reads all feeds before writing. A file parsing error stops the run.
+The one exception is an ERP order where only order_status changed. The stages are
+Pending, Confirmed, Shipped, PickedUp, InTransit, Delayed, OutForDelivery, then
+Delivered or Cancelled, which are both final. A later stage updates the order and is
+counted as updated. An earlier stage is counted as outdated and changes nothing, so
+reloading an old export is safe. ERP rows carry no update time, so an order that
+goes from Delayed back to InTransit keeps showing Delayed until it moves on. Carrier
+scans still hold the live detail. Delivered against
+Cancelled is a contradiction and goes to quarantine. So does any change to a
+promised date, price or carrier. The latest payload replaces the earlier one, so
+keep the export files if you need the status history.
+
+Damaged input is quarantined piece by piece while the rest of the file loads.
+
+| Damage | What happens |
+| --- | --- |
+| Excel UTF-8 marker at the start of a file | Ignored. The file loads normally. |
+| Bytes or characters that are not valid UTF-8 | That record is quarantined. |
+| CSV line with an unclosed quote | That line is quarantined with its line number. |
+| Cut-off or broken JSON | Complete events load. The broken text is quarantined. |
+| Missing file, unusable CSV header or JSON that is not an array | The run stops with a message and saves nothing. |
+
+The importer reads all feeds before writing.
 BEGIN IMMEDIATE reserves the SQLite writer before checking existing IDs. All
 business and quarantine writes commit together. An unexpected write error
 rolls back the whole batch. A rejected row is a handled outcome.
@@ -182,7 +208,8 @@ IDs in each feed and force an invoice failure after earlier writes to check roll
 
 After installing requirements-dev.txt, run the following from the project root.
 For dashboard-only use, install requirements.txt. The app imports the included
-seed files if the SQLite file is absent. For an existing empty or stale database,
+seed files if the SQLite file is absent. Tables and records are saved together, so
+simultaneous first visits are safe. For an existing empty or stale database,
 run ingestion first. Refresh the Streamlit page after changing the data.
 
 ```powershell
@@ -262,3 +289,49 @@ For the supplied seed the 1,081 input rows give 1,076 accepted records,
 two repeats and three quarantine entries. The dashboard reports 24 findings,
 including seven SLA breaches and nine billing exceptions. Estimated penalties
 are USD 480, potential billing recoveries USD 323 and unmatched invoices USD 42.
+
+### Inspect an exception
+
+Select a table row or use the keyboard-accessible selector above the evidence
+panels. Search matches related order, shipment, tracking event and invoice IDs,
+including the original invoice for a duplicate charge. The three filters combine
+with search. Column headers sort the table. Reset filters restores all rows.
+The Invoice column names the invoice flagged by a billing rule. Other rows
+can still have linked bills in the evidence panel.
+
+Try I213 to compare it with I013, or I998 to see missing ERP and tracking
+records. On narrow screens the three source panels stack in reading order.
+The sidebar theme switch stores only the light/dark choice in a browser cookie.
+Quarantine inspection is read-only. Delivery performance has three views.
+The rolling chart uses November deadlines. Shipments and Daily volume use all
+eligible promises, including future dates. Selecting a shipment mark shows its
+own source panels below the plot without changing the exception selection.
+
+## Part C — diagnoses and email drafts
+
+After importing the data, run these commands from the project root.
+The first writes the files in outputs. The second rebuilds the same text from
+the database and fails if a saved file is missing or differs.
+
+```powershell
+.\.venv\Scripts\python -m src.email_generator
+.\.venv\Scripts\python -m src.email_generator --check
+```
+
+| File | Contents |
+| --- | --- |
+| outputs/diagnoses.md | Root cause and next step for the three highest individual exposures. |
+| outputs/carrier_dispute.md | Dispute notice for the highest billing exception with a matching ERP order. |
+| outputs/customer_update.md | Update for the highest overdue shipment last scanned in transit. |
+
+Individual exceptions rank by descending cents, then exception ID. This is
+separate from the priority fixes, which rank whole categories. Penalties are
+estimates based on the demo rates above.
+
+Code templates fill in every ID, time and amount from the database. No LLM is
+used. A diagnosis states what the records show and says when they do not
+establish why the carrier was late. The dashboard shows the same text with a
+download button for each draft. Nothing in this project can send an email.
+
+tests/test_email_generator.py compares the wording with direct SQL queries and
+confirms that altered files and evidence from another order are rejected.

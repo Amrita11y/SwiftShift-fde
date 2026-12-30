@@ -1,24 +1,13 @@
 """Inspect the seed feeds without loading them into SQLite."""
-import csv
-import json
-
 from src.generate_data import DATA
-from src.validation import validate
+from src.read_feeds import read_feed
+from src.validation import Result, validate
 
 
 def inspect_feeds(folder=DATA):
     for source, suffix in (("orders", "csv"), ("tracking", "json"), ("invoices", "csv")):
-        with (folder / f"{source}.{suffix}").open(encoding="utf-8", newline="") as stream:
-            if suffix == "json":
-                records = json.load(stream)
-            else:
-                records = csv.DictReader(stream, strict=True)
-                fields = records.fieldnames
-                if not fields or not all(fields) or len(set(fields)) != len(fields):
-                    raise ValueError(f"{source}: missing or duplicate CSV headers")
-            if suffix == "json" and not isinstance(records, list):
-                raise ValueError("tracking: expected a JSON array")
-            yield source, [validate(source, record) for record in records]
+        yield source, [item if isinstance(item, Result) else validate(source, item)
+                       for item in read_feed(source, folder / f"{source}.{suffix}")]
 
 
 if __name__ == "__main__":

@@ -37,6 +37,15 @@ def required(row, field):
     return value.strip()
 
 
+def storable(text):
+    """SQLite text must be UTF-8. Damaged characters decode to lone surrogates."""
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def choice(row, field, allowed):
     value = required(row, field)
     for label in allowed:
@@ -90,6 +99,10 @@ def validate(source, record):
         if not isinstance(record, dict):
             raise Invalid("record: expected an object")
         record_id = required(record, key)
+        if not storable(record_id):
+            record_id = None
+        if not storable(json.dumps(record, ensure_ascii=False)):
+            raise Invalid("record: text is not valid UTF-8")
         if None in record:
             raise Invalid("record: unexpected extra CSV fields")
         try:

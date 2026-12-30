@@ -69,3 +69,26 @@ def test_unknown_version(db):
     db.execute("PRAGMA user_version=99")
     with pytest.raises(ValueError, match="Unsupported"):
         initialize(db.execute("PRAGMA database_list").fetchone()[2])
+
+
+def test_upgrade_from_version_one_keeps_every_row(tmp_path):
+    from src.ingestion import ingest
+    from src.reconciliation import load
+
+    path = tmp_path / "old.db"
+    ingest(path=path)
+    tables = ("orders", "tracking_events", "invoices", "quarantine")
+
+    def rows():
+        with closing(sqlite3.connect(path)) as db:
+            return [db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in tables]
+
+    before = rows()
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("DROP TABLE quarantine_resolutions; PRAGMA user_version = 1;")
+    with pytest.raises(ValueError, match="needs an upgrade"):
+        load(path)
+    initialize(path)
+    initialize(path)
+    assert rows() == before
+    assert load(path)["quarantined"] == 3

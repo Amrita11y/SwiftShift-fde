@@ -48,3 +48,9 @@ CREATE TABLE quarantine (
     quarantined_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     UNIQUE (source, raw_payload)
 ) STRICT;
+
+-- Version 2. Marks rejected input whose corrected record has since loaded.
+CREATE TABLE IF NOT EXISTS quarantine_resolutions (
+    quarantine_id INTEGER PRIMARY KEY REFERENCES quarantine(quarantine_id),
+    resolved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;

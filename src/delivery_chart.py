@@ -29,7 +29,25 @@ def rolling_rates(report, cutoff=AS_OF):
     return points
 
 
-def delivery_chart(rates):
+def palette(dark):
+    if dark:
+        return dict(bg="#0e0d0c", panel="#171614", ink="#f6f3eb", muted="#bdb6aa",
+                    edge="#36332e", soft="#211f1c", accent="#e1bd76")
+    return dict(bg="#f2f1ed", panel="#fffefa", ink="#1c1b18", muted="#635e56",
+                edge="#dbd8cf", soft="#f5f3ed", accent="#805914")
+
+
+def styled(chart, colors):
+    return chart.properties(
+        height=210, background="transparent",
+        padding={"top": 20, "right": 20, "bottom": 20, "left": 20},
+    ).configure_view(stroke=None).configure_axis(
+        title=None, domain=False, ticks=False, labelColor=colors["muted"], labelPadding=9,
+        gridColor=colors["edge"], gridDash=[2, 4])
+
+
+def delivery_chart(rates, dark=True):
+    c = palette(dark)
     base = alt.Chart(alt.Data(values=rates)).encode(
         x=alt.X("day:O", sort=None, axis=alt.Axis(labelAngle=0, labelOverlap=True, grid=False)),
         y=alt.Y("rate:Q", scale=alt.Scale(domain=[0, 1]),
@@ -42,20 +60,59 @@ def delivery_chart(rates):
                  alt.Tooltip("daily_total:Q", title="Due on final day"),
                  alt.Tooltip("daily_late:Q", title="Late on final day")],
     )
-    area = base.mark_area(color=alt.Gradient(
-        gradient="linear", x1=0, x2=0, y1=0, y2=1,
-        stops=[alt.GradientStop(offset=0, color="#7662da"),
-               alt.GradientStop(offset=1, color="#312f45")]))
-    line = base.mark_line(color="#b6aaff", strokeWidth=2, point=True)
-    # Give each day a full-height hover target, even when its point is near 100%.
+    area = base.mark_area(color=c["ink"], opacity=.09)
+    line = base.mark_line(color=c["ink"], strokeWidth=2, point=alt.OverlayMarkDef(
+        filled=True, color=c["accent"], size=28))
     hover = base.mark_rect(opacity=0.001).encode(y=alt.datum(0), y2=alt.datum(1))
-    return (area + line + hover).properties(
-        height=205, background="#29292c",
-        # Streamlit adjusts padding.bottom when sizing the chart in the browser.
-        padding={"top": 20, "right": 20, "bottom": 20, "left": 20},
-        title=alt.Title("On-Time Delivery Performance", anchor="start", color="#fafafa",
-                        fontSize=17, offset=20, subtitlePadding=7, subtitleColor="#c3c2ca",
-                        subtitle="Rolling 7 days by promised date · Hover for counts"),
-    ).configure_view(stroke=None).configure_axis(
-        title=None, domain=False, ticks=False, labelColor="#c3c2ca", labelPadding=10,
-        gridColor="#47464e", gridDash=[3, 4])
+    return styled(area + line + hover, c)
+
+
+def shipment_points(report):
+    """Each eligible shipment appears once. Stall takes visual priority over late."""
+    from collections import defaultdict
+    from src.reconciliation import STALL
+    flags = defaultdict(set)
+    for item in report["findings"]:
+        flags[item["order_id"]].add(item["category"])
+    rows = []
+    for order in report["eligible"]:
+        oid = order["order_id"]
+        group = report["evidence"][oid]
+        delivered = any(e["status"] == "Delivered" for e in group["events"])
+        status = ("Stalled" if STALL in flags[oid] else "Late" if SLA in flags[oid]
+                  else "On time" if delivered else "Pending")
+        rows.append(dict(order=oid, shipment=order["shipment_id"], carrier=order["carrier"],
+                         due=order["promised_at"][:10], status=status,
+                         flags=", ".join(sorted(flags[oid])) or "None"))
+    counts = defaultdict(int)
+    for row in sorted(rows, key=lambda r: (r["due"], r["status"] != "On time", r["order"])):
+        counts[row["due"]] += 1
+        row["level"] = counts[row["due"]]
+    return rows
+
+
+def shipment_chart(rows, dark, bars=False):
+    c = palette(dark)
+    statuses = [s for s in ("On time", "Late", "Stalled", "Pending") if any(r["status"] == s for r in rows)]
+    base = alt.Chart(alt.Data(values=rows)).encode(
+        x=alt.X("due:T", timeUnit="utcyearmonthdate", axis=alt.Axis(
+            format="%d %b", labelAngle=0, labelOverlap=True, grid=False, tickCount=6)))
+    if bars:
+        return styled(base.mark_bar(color=c["ink"], cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
+            y=alt.Y("count():Q", axis=alt.Axis(tickMinStep=1)),
+            tooltip=[alt.Tooltip("due:T", timeUnit="utcyearmonthdate", title="Promised date"),
+                     alt.Tooltip("count():Q", title="Orders due")]), c)
+    pick = alt.selection_point(name="shipment", fields=["order"], toggle=False)
+    scale = alt.Scale(domain=statuses, range=[{"On time":"circle","Late":"diamond",
+                      "Stalled":"triangle-up","Pending":"square"}[s] for s in statuses])
+    colors = alt.Scale(domain=statuses, range=[c["ink"] if s == "On time" else c["accent"] for s in statuses])
+    # Sharing one legend makes its colours and shapes match the points.
+    legend = alt.Legend(title=None, orient="bottom", labelColor=c["ink"], columns=2)
+    return styled(base.mark_point(filled=True, size=64).encode(
+        y=alt.Y("level:Q", axis=alt.Axis(tickMinStep=1)),
+        shape=alt.Shape("status:N", scale=scale, legend=legend),
+        color=alt.Color("status:N", scale=colors, legend=legend),
+        opacity=alt.condition(pick, alt.value(1), alt.value(.35)),
+        tooltip=[alt.Tooltip(k+":N", title=k.capitalize()) for k in
+                 ("order", "shipment", "carrier", "due", "status", "flags")],
+    ).add_params(pick), c)

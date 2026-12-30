@@ -90,3 +90,62 @@ def test_rolling_boundaries():
     assert (points[1]["total"], points[1]["rate"]) == (2, 1)
     assert points[-1]["total"] == 1
     assert rolling_rates({"eligible": [], "findings": []}) == []
+
+
+def test_search_theme_and_reset(tmp_path, monkeypatch):
+    path = tmp_path / "lookup.db"
+    ingest(path=path)
+    monkeypatch.setattr("src.database.DATABASE", path)
+    app = AppTest.from_file("../app.py", default_timeout=20).run()
+    app.text_input(key="search").set_value(" i013 ").run()
+    assert app.selectbox(key="case").value == "REPEAT:I213"
+    app.toggle(key="dark").set_value(False).run()
+    assert app.selectbox(key="case").value == "REPEAT:I213"
+    assert {"I013", "I213", "O013", "E013-4"} <= {t.value for t in app.text}
+    app.text_input(key="search").set_value("missing-ref").run()
+    assert len(app.selectbox) == 3
+    assert not any(t.value == "I213" for t in app.text)
+    app.button[0].click().run()
+    assert len(app.selectbox(key="case").options) == 24
+    assert not app.exception
+
+
+def test_shipment_outcomes(tmp_path):
+    from src.delivery_chart import shipment_chart, shipment_points
+    from src.reconciliation import load
+    path = tmp_path / "shipments.db"
+    ingest(path=path)
+    rows = shipment_points(load(path))
+    assert len({r["order"] for r in rows}) == len(rows) == 178
+    overdue = next(r for r in rows if r["order"] == "O023")
+    assert overdue["status"] == "Stalled"
+    assert "SLA breach" in overdue["flags"]
+    from src.delivery_chart import palette
+    for dark in (True, False):
+        encoding = shipment_chart(rows, dark).to_dict()["encoding"]
+        colors = dict(zip(encoding["color"]["scale"]["domain"], encoding["color"]["scale"]["range"]))
+        assert colors == {"On time": palette(dark)["ink"], "Late": palette(dark)["accent"],
+                          "Stalled": palette(dark)["accent"]}
+        assert encoding["color"]["legend"] == encoding["shape"]["legend"]
+        assert shipment_chart(rows, dark).to_dict()["params"][0]["name"] == "shipment"
+        assert shipment_chart(rows, dark, bars=True).to_dict()["mark"]["type"] == "bar"
+
+
+def test_overview_labels_ranking_and_breakdown(tmp_path, monkeypatch):
+    path = tmp_path / "overview.db"
+    ingest(path=path)
+    monkeypatch.setattr("src.database.DATABASE", path)
+    app = AppTest.from_file("../app.py", default_timeout=20).run()
+    assert not app.exception
+    assert [m.label for m in app.metric] == [
+        r"Total \$ at risk", "SLA breach rate", "Overcharges found", "Quarantined records"]
+    assert [m.delta for m in app.metric][1:3] == ["7 of 178 orders", "9 bills"]
+    page = " ".join(h.proto.body for h in app.get("html"))
+    for title, amount in [("1. Prevent missed delivery deadlines", "$480.00"),
+                          ("2. Dispute excess carrier charges", "$323.00"),
+                          ("3. Verify unmatched charges and records", "$42.00"),
+                          ("Billing overcharge", "$323.00"), ("Stalled shipment", "$0.00")]:
+        assert f"<span>{title}</span><b>{amount}</b>" in page
+    assert "Due 29 Nov 2026, 09:00 UTC" in page
+    assert [e.label for e in app.expander if e.label.endswith("Open")] == [
+        "orders · O010 · Open", "tracking · E007-X · Open", "invoices · I997 · Open"]

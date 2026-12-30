@@ -1,0 +1,78 @@
+.stApp, [data-testid=stHeader] {background:var(--ss-bg);color:var(--ss-ink)}
+.stApp {font-family:"Segoe UI",sans-serif;--st-primary-color:var(--ss-accent);--st-text-color:var(--ss-ink);--st-background-color:var(--ss-panel);--st-secondary-background-color:var(--ss-soft)}
+[data-testid=stSidebar] {background:var(--ss-panel);border-right:1px solid var(--ss-edge);min-width:222px;max-width:235px}
+[data-testid=stSidebarContent] {color:var(--ss-ink)}
+[data-testid=stMainBlockContainer] {max-width:1560px;padding:4.3rem 3vw 5rem}
+.stApp :is(h1,h2,h3,p,label,.stText,[data-testid=stMetricValue], [data-testid=stText]) {color:var(--ss-ink)}
+.stApp h1{font-size:clamp(26px,2.35vw,38px);font-weight:600;letter-spacing:-.045em;padding:0}
+.stApp h3{font-size:1.24rem;letter-spacing:-.035em;padding:0;font-weight:600}
+.stApp :is(h1,h3) {scroll-margin-top:86px}
+.stApp [data-testid=stCaptionContainer] p, .label{font-size:13px;color:var(--ss-muted)}
+[data-testid=stMetric], [data-testid=stVerticalBlockBorderWrapper], [data-testid=stExpander] details,
+.stApp [data-testid=stVerticalBlock][class*="st-key-explorer"] {border-color:var(--ss-edge);background:var(--ss-panel);border-radius:12px}
+[data-testid=stMetric] {border:1px solid var(--ss-edge);padding:16px 18px}
+[data-testid=stMetricValue] {font:500 clamp(24px,2.4vw,36px) Consolas,monospace;letter-spacing:-.05em}
+[data-testid=stMetricLabel] p{color:var(--ss-muted);font-size:13px}
+.stApp [data-testid=stMetricLabel],.stApp [data-testid=stMetricLabel] *{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:normal;word-break:normal}
+.stApp [data-testid=stMetricDelta]{background:var(--ss-soft)}
+.stApp [data-testid=stMetricDelta],.stApp [data-testid=stMetricDelta] *{color:var(--ss-ink)}
+.stApp .inspect {position:absolute;right:13px;bottom:27px;color:var(--ss-accent);font-size:12px;text-decoration:underline}
+.stApp [data-baseweb=select]>div,.stApp [data-baseweb=base-input],.stApp [data-baseweb=input],.stApp input,
+.stApp button:not([data-testid=stBaseButton-header]),[data-baseweb=popover] [role=listbox],[data-baseweb=popover] [role=option] {
+background:var(--ss-panel);color:var(--ss-ink);border-color:var(--ss-edge);-webkit-text-fill-color:var(--ss-ink)}
+.stApp input::placeholder {color:var(--ss-muted);-webkit-text-fill-color:var(--ss-muted)}
+.stApp [data-baseweb=select] svg {fill:var(--ss-ink)}
+.stApp button:hover,.stApp button[aria-pressed=true], [data-baseweb=popover] [role=option]:hover,
+[data-baseweb=popover] [aria-selected=true]{background:var(--ss-soft);border-color:var(--ss-accent)}
+.stApp button:focus-visible,.routes a:focus-visible {outline:2px solid var(--ss-accent)}
+.brand {font-size:23px;letter-spacing:-.04em;font-weight:650;margin-bottom:42px;color:var(--ss-ink)}
+.brand b {display:inline-block;background:var(--ss-ink);color:var(--ss-panel);padding:1px 7px;border-radius:8px;margin-right:5px}
+.label {letter-spacing:.16em;font:11px Consolas,monospace}
+.routes {display:grid;gap:5px}
+.stApp .routes a {font-size:14px;color:var(--ss-ink);text-decoration:none;padding:10px 8px;border-radius:5px;border-left:2px solid transparent}
+.stApp .routes a:hover,.stApp .routes a:focus {background:var(--ss-soft);border-color:var(--ss-accent)}
+.amount{display:flex;justify-content:space-between;gap:10px;color:var(--ss-ink);font-size:14px}
+.amount b {font:15px Consolas,monospace}
+[class*="st-key-record_"]{display:grid!important;grid-template-columns:auto minmax(0,1fr);gap:6px 10px!important}
+[class*="st-key-record_"] [data-testid=stText] {font:13px Consolas,monospace;overflow-wrap:anywhere;text-align:right}
+.stApp [data-testid=stExpander] summary:hover{color:var(--ss-accent)}
+.stApp hr {border-color:var(--ss-edge)}
+@media(max-width:1150px) {.stApp .inspect{position:static}
+.stApp [data-testid=stHorizontalBlock]:has([data-testid=stMetric]){display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}
+.stApp [data-testid=stHorizontalBlock]:has([data-testid=stMetric]) [data-testid=stColumn]{width:100%;min-width:0}}
+@media(max-width:700px) {[data-testid=stMainBlockContainer]{padding-inline:14px}.stApp h1{font-size:25px}}
+.stApp [data-testid=stText] span{color:var(--ss-ink)!important;font:inherit}
+.stApp [data-testid=stCaptionContainer],.stApp [data-testid=stCaptionContainer] p{opacity:1!important;color:var(--ss-muted)!important}
+.stApp [class*="st-key-source_"]{background:var(--ss-panel);border-color:var(--ss-edge);border-radius:10px}
+.highlight{padding:10px 12px;background:var(--ss-soft);color:var(--ss-accent);font:600 13px/1.5 Consolas,monospace;overflow-wrap:anywhere;border-left:2px solid var(--ss-accent);min-height:58px}
+.case{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;align-items:center;color:var(--ss-ink);font-size:15px}
+.case span{color:var(--ss-muted);font-size:13px}
+.stApp button[role=radio][aria-checked=true]{background:var(--ss-ink)!important;border-color:var(--ss-ink)!important}
+.stApp button[role=radio][aria-checked=true] p{color:var(--ss-panel)!important;-webkit-text-fill-color:var(--ss-panel)!important}
+.stApp [data-testid=stToggle] label>div:first-child{background:var(--ss-muted)}
+.stApp [data-testid=stToggle] label:has(input:checked)>div:first-child{background:var(--ss-accent)}
+.stApp [data-testid=stToggle] label>div:first-child>div{background:var(--ss-panel)}
+.stApp [data-testid=stMetricLabel] p{font-size:14px}
+.stApp [data-testid=stText] {color:var(--ss-ink)}
+.stApp [data-testid=stSidebar] [data-testid=stSidebarHeader]{height:46px}
+.stApp [data-testid=stMainBlockContainer] h3{margin-bottom:6px}
+.stApp .st-key-explorer{padding:16px 20px}
+.stApp .st-key-explorer [data-testid=stCaptionContainer] p{font-size:13px}
+.stApp [data-testid="stAlertContainer"] {
+  background:var(--ss-soft);
+  border:1px solid var(--ss-edge);
+  border-left:3px solid var(--ss-accent);
+  color:var(--ss-ink);
+}
+.stApp [data-testid="stAlertContent"] p {color:inherit}
+@media(max-width:700px){
+.stApp .st-key-explorer{padding:12px}
+.stApp [data-testid=stHorizontalBlock]:has([data-testid=stMetric]){display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stApp [data-testid=stHorizontalBlock]:has([data-testid=stMetric]) [data-testid=stColumn]{width:100%;min-width:0}
+.stApp [data-testid=stMetric]{padding:9px;min-height:96px}
+.stApp [data-testid=stMetricLabel] p{font-size:12px}
+.stApp .inspect{display:block;text-align:right;margin-top:-18px}
+}
+.stApp [data-testid=stMetric] [data-testid=stTooltipIcon] svg{color:var(--ss-muted)}
+.stApp .st-key-explorer input:focus-visible{outline:2px solid var(--ss-accent);outline-offset:-2px}
+.stApp [data-testid=stSidebar][data-collapsed=true]{width:0!important;min-width:0!important;max-width:0!important}

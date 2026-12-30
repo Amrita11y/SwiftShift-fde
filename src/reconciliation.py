@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timedelta
 
-from src.database import DATABASE
+from src.database import DATABASE, VERSION
 from src.generate_data import AS_OF
 
 SLA = "SLA breach"
@@ -29,10 +29,13 @@ def load(path=DATABASE):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
+        if db.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+            raise ValueError("Database needs an upgrade. Run python -m src.ingestion")
         def rows(table):
             return [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY 1")]
         return reconcile(rows("orders"), rows("tracking_events"), rows("invoices"),
-                         db.execute("SELECT count(*) FROM quarantine").fetchone()[0])
+                         db.execute("""SELECT count(*) FROM quarantine WHERE quarantine_id NOT IN
+                                       (SELECT quarantine_id FROM quarantine_resolutions)""").fetchone()[0])
 
 
 def reconcile(orders, events, invoices, quarantined=0, cutoff=AS_OF):

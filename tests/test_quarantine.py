@@ -67,3 +67,42 @@ def test_batch_rolls_back_on_storage_error(tmp_path):
         with pytest.raises(sqlite3.IntegrityError, match="write failed"):
             quarantine_invalid(path=path)
         assert db.execute("SELECT count(*) FROM quarantine").fetchone() == (0,)
+
+
+def test_corrected_record_resolves_its_entry(tmp_path):
+    import csv
+
+    from src.generate_data import generate
+    from src.ingestion import ingest
+    from src.reconciliation import load
+
+    generate(tmp_path)
+    path = tmp_path / "fixed.db"
+    ingest(tmp_path, path)
+    assert load(path)["quarantined"] == 3
+    feed = tmp_path / "orders.csv"
+    with feed.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+
+    def save(carrier):
+        next(r for r in rows if r["order_id"] == "O010")["carrier"] = carrier
+        with feed.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        return ingest(tmp_path, path)["orders"]
+
+    query = """SELECT record_id, resolved_at FROM quarantine
+               LEFT JOIN quarantine_resolutions USING(quarantine_id) ORDER BY quarantine_id"""
+    assert save("LakeFreight")["inserted"] == 1
+    with closing(sqlite3.connect(path)) as db:
+        state = db.execute(query).fetchall()
+        assert [key for key, resolved in state if resolved] == ["O010"]
+        assert len(state) == 3 and load(path)["quarantined"] == 2
+        # Replays, including the original bad row, keep the entry resolved.
+        save("LakeFreight")
+        assert save("")["already_quarantined"] == 1
+        assert db.execute(query).fetchall() == state
+        # A conflict with the accepted record is a new open entry.
+        assert save("Other")["quarantined"] == 1
+    assert load(path)["quarantined"] == 3
