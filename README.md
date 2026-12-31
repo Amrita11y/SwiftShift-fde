@@ -6,6 +6,8 @@ result. This application connects the three, flags each problem and calculates w
 
 **[Open the live dashboard](https://swiftship-reconciliation-amrita.streamlit.app/)**
 
+**[Watch the SwiftShip customer walkthrough on Google Drive](https://drive.google.com/file/d/11tcBxBIySP5zPBMvx7-6zbXg9hIDdTZv/view?usp=sharing)**
+
 [![SwiftShip operations overview and exception explorer filtered to LakeFreight Enterprise orders](docs/dashboard.png)](https://swiftship-reconciliation-amrita.streamlit.app/)
 
 ## Key findings
@@ -33,6 +35,13 @@ found in a small synthetic dataset. It is not confirmed savings, and no money ha
   customer update. Templates take every ID and amount from the database. No LLM is used.
 - **Dashboard:** shows KPIs, filters by carrier, tier and exception type, and the three source
   records side by side.
+- **Quarantine editor:** corrects a rejected record and replays it through the same validation and
+  import. The rejected original is kept.
+- **Dirty feed demo:** loads new messy records, including an ERP export with a renamed column, and
+  shows the effect. Reset Demo restores the original figures.
+
+Corrections and simulations use a private temporary copy for each session, so they are not saved and
+visitors cannot affect each other.
 
 ## Technology stack
 
@@ -74,6 +83,7 @@ src/
   reconciliation.py     Matching rules and dollar impact
   diagnosis.py          Root causes
   email_generator.py    Email drafts
+  demo.py               Private copies, replay and simulation
   schema.sql            Database tables and checks
 tests/                  Automated tests
 CUSTOMER_HANDOVER.md    Handover for the VP of Operations
@@ -81,7 +91,7 @@ CUSTOMER_HANDOVER.md    Handover for the VP of Operations
 
 ## Testing and limitations
 
-SQLite 3.53.x passed all 135 tests. SQLite 3.34.1 passed 134 and skipped the STRICT-table test.
+SQLite 3.53.4 passed all 168 tests. SQLite 3.34.1 passed 167 and skipped the STRICT-table test.
 Every application connection enforces foreign keys.
 
 - The data is synthetic and the report date is fixed at 1 December 2026.

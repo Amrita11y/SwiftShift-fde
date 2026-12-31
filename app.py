@@ -1,4 +1,8 @@
-"""SwiftShip operations. All financial values come from the read-only report."""
+"""SwiftShip operations. All financial values come from the read-only report.
+
+Visitors never write to the shared database. Edits and simulations use a private copy.
+"""
+import sqlite3
 from contextlib import closing
 from html import escape
 from pathlib import Path
@@ -6,6 +10,7 @@ from pathlib import Path
 import streamlit as st
 
 from src.database import DATABASE, connect
+from src.demo import FIELDS, MAX_BATCHES, Demo, editable, replay
 from src.delivery_chart import delivery_chart, palette, rolling_rates, shipment_chart, shipment_points
 from src.diagnosis import plain_time, top_three
 from src.email_generator import drafts
@@ -24,9 +29,6 @@ ledger = st.components.v2.component(
     "exception_ledger", html='<div class="ledger"><table aria-label="Shipment exceptions"></table></div>',
     css=asset("ledger.css"), js=asset("ledger.js"))
 prepare(DATABASE)
-report = load(DATABASE)
-items = report["findings"]
-metrics = summary(report)
 
 
 def search_key(item):
@@ -44,6 +46,73 @@ def reset_filters():
     for key in ("carrier", "tier", "category"):
         st.session_state[key] = "All"
     st.session_state["search"] = ""
+
+
+def headline(path):
+    current = load(path)
+    totals = summary(current)
+    return {"Total $ at risk": usd(totals["total_cents"]), "Exceptions": str(len(current["findings"])),
+            "SLA breaches": f'{totals["breaches"]} of {totals["eligible"]}',
+            "Overcharges": str(sum(i["category"] == BILL for i in current["findings"])),
+            "Open quarantine": str(totals["quarantined"])}
+
+
+def private_copy():
+    if not st.session_state.get("demo"):
+        st.session_state.demo = Demo(DATABASE)
+    elif not st.session_state.demo.path.exists():
+        # Callbacks run before the main script handles session expiry.
+        return None
+    return st.session_state.demo
+
+
+def simulate_feed():
+    try:
+        copy = private_copy()
+        if copy and copy.batches < MAX_BATCHES:
+            st.session_state.feed_results = copy.simulate()
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        st.session_state.feed_error = True
+
+
+def reset_demo():
+    if st.session_state.get("demo"):
+        st.session_state.demo.close()
+    for key in ("demo", "feed_results", "fix_notice", "feed_error"):
+        st.session_state.pop(key, None)
+    # New widget keys, so corrections typed before the reset do not come back.
+    st.session_state.demo_round = st.session_state.get("demo_round", 0) + 1
+    reset_filters()
+
+
+demo = st.session_state.get("demo")
+expired = demo is not None and not demo.path.exists()
+if expired:
+    reset_demo()
+    demo = None
+database = demo.path if demo else DATABASE
+report = load(database)
+items = report["findings"]
+metrics = summary(report)
+
+
+def fix_key(number, field):
+    return f"fix_{st.session_state.get('demo_round', 0)}_{number}_{field}"
+
+
+def replay_record(number, source):
+    copy = private_copy()
+    if copy is None:
+        return
+    path = copy.path
+    before = headline(path)
+    values = {field: st.session_state[fix_key(number, field)] for field in FIELDS[source]}
+    accepted, message = replay(path, number, values)
+    if accepted:
+        after = headline(path)
+        changes = [f"{name} {before[name]} → {after[name]}" for name in before if before[name] != after[name]]
+        message += " " + ". ".join(changes) + "."
+    st.session_state.fix_notice = (number, accepted, message.replace("$", r"\$"))
 
 
 def evidence(oid, invoice_id=None, prefix="case"):
@@ -91,11 +160,12 @@ with st.sidebar:
         <a href="#diagnoses" target="_self">Diagnoses and drafts</a>
         <a href="#performance" target="_self">Delivery performance</a>
         <a href="#exposure" target="_self">Financial exposure</a>
+        <a href="#simulation" target="_self">Dirty feed demo</a>
         <a href="#quarantine" target="_self">Quarantine</a></nav>''')
     st.divider()
     dark = st.toggle("Dark mode", value=st.context.cookies.get("swiftship_theme") != "light", key="dark")
     st.caption("NOV 2026   /   USD   /   UTC")
-    st.caption("Synthetic data · Read only")
+    st.caption("Synthetic data · Your changes stay in this session")
 
 colors = palette(dark)
 tokens = ";".join(f"--ss-{k}:{v}" for k,v in colors.items())
@@ -107,6 +177,11 @@ st.html(f"""<script>document.cookie = 'swiftship_theme={theme_name}; Max-Age=315
 with st.container(horizontal=True, vertical_alignment="center"):
     st.title("Operations overview", anchor="overview")
     st.caption("01 Dec 2026   /   00:00 UTC")
+if expired:
+    st.info("Your demo session expired. The original data has been restored.")
+if demo:
+    st.html('<div class="demo-note"><b>Demo copy</b> These figures include your changes. Only you can see them. '
+            '<a href="#simulation" target="_self">Compare or reset ↓</a></div>')
 n = metrics["eligible"]
 late = metrics["breaches"]
 a, b, c, d = st.columns(4)
@@ -225,14 +300,62 @@ with st.expander("Calculation rules"):
              "Additional or cancelled charges count once. Unmatched invoices are unverified. "
              "Stalls add no separate penalty. Refund claims are evidence only.")
 
+with st.container(key="simulation", border=True):
+    st.subheader("Dirty feed demo", anchor="simulation")
+    st.caption("Loads new messy records into a private copy: a renamed ERP column, repeated invoices, invalid "
+               "timestamps, missing order IDs and overcharges. The original data does not change.")
+    batches = demo.batches if demo else 0
+    with st.container(horizontal=True):
+        st.button("Simulate Dirty Feed", on_click=simulate_feed, disabled=batches >= MAX_BATCHES,
+                  icon=":material/bolt:", type="primary")
+        st.button("Reset Demo", on_click=reset_demo, disabled=not demo, icon=":material/undo:")
+    if st.session_state.pop("feed_error", False):
+        st.error("The batch could not be loaded. Your data is unchanged. Select Simulate Dirty Feed to retry.")
+    if demo:
+        original, current = headline(DATABASE), headline(database)
+        st.html('<table class="compare"><thead><tr><th>Measure</th><th>Original</th><th>Your copy</th></tr></thead><tbody>'
+                + "".join(f'<tr><td>{name}</td><td>{original[name]}</td>'
+                          f'<td class="{"changed" if original[name] != current[name] else ""}">{current[name]}</td></tr>'
+                          for name in original) + "</tbody></table>")
+    if st.session_state.get("feed_results"):
+        lines = [f"**{source.capitalize()}:** " + ", ".join(
+            f"{count} {'loaded' if outcome == 'inserted' else 'repeat ignored' if outcome == 'duplicate' else outcome}"
+            for outcome, count in counts.items()) for source, counts in st.session_state.feed_results.items()]
+        st.markdown(f"Batch {batches} of {MAX_BATCHES}  \n" + "  \n".join(lines))
+        st.caption("Rejected records are listed under Quarantine with the exact reason.")
+
 st.subheader("Quarantine", anchor="quarantine")
-with closing(connect(DATABASE, read_only=True)) as db:
-    for source, ref, reason, raw, stamp, resolved in db.execute(
-            """SELECT source,record_id,reason,raw_payload,quarantined_at,resolved_at
-               FROM quarantine LEFT JOIN quarantine_resolutions USING(quarantine_id) ORDER BY quarantine_id"""):
+st.caption("Open a record, correct its fields, then select Validate & Replay. It goes through the same checks as an "
+           "imported file. The rejected original is kept.")
+fixed, accepted, message = st.session_state.get("fix_notice", (None, None, ""))
+if accepted:
+    st.success(message)
+with closing(connect(database, read_only=True)) as db:
+    for number, source, ref, reason, raw, stamp, resolved in db.execute(
+            """SELECT quarantine_id,source,record_id,reason,raw_payload,quarantined_at,resolved_at
+               FROM quarantine LEFT JOIN quarantine_resolutions USING(quarantine_id)
+               ORDER BY quarantine_id""").fetchall():
         with st.expander(f"{source} · {ref or 'Missing ID'} · {'Resolved' if resolved else 'Open'}"):
             st.text(reason)
             st.caption(f"Quarantined {stamp}" + (f" · Corrected record loaded {resolved}" if resolved else ""))
             st.code(raw, language="json")
+            if resolved:
+                continue
+            known, unknown = editable(source, raw)
+            if unknown is None:
+                st.warning("The original record contains invalid JSON. Review it above and enter the fields manually.")
+            elif unknown:
+                st.caption("Columns the pipeline does not recognise:")
+                st.text("\n".join(f"{name}: {value}" for name, value in unknown.items()))
+            with st.form(f"form_{fix_key(number, 'record')}", border=False):
+                for index, (field, value) in enumerate(known.items()):
+                    if index % 3 == 0:
+                        columns = st.columns(3)
+                    columns[index % 3].text_input(field.replace("_", " ").capitalize().replace(" id", " ID"), value,
+                                                  key=fix_key(number, field), max_chars=200)
+                st.form_submit_button("Validate & Replay", on_click=replay_record, args=(number, source),
+                                      key=f"replay_{number}")
+            if fixed == number and not accepted:
+                st.error(f"Not loaded. {message}")
 if not metrics["quarantined"]:
     st.caption("No open quarantined records.")
