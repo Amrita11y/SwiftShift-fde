@@ -6,6 +6,8 @@ result. This application connects the three, flags each problem and calculates w
 
 **[Open the live dashboard](https://swiftship-reconciliation-amrita.streamlit.app/)**
 
+**[Watch the SwiftShip customer walkthrough on Google Drive](https://drive.google.com/file/d/11tcBxBIySP5zPBMvx7-6zbXg9hIDdTZv/view?usp=sharing)**
+
 [![SwiftShip operations overview and exception explorer filtered to LakeFreight Enterprise orders](docs/dashboard.png)](https://swiftship-reconciliation-amrita.streamlit.app/)
 
 ## Key findings
